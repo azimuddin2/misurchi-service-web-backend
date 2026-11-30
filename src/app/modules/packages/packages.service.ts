@@ -14,6 +14,8 @@ import { Booking } from '../booking/booking.model';
 import { Vendor } from '../vendor/vendor.model';
 import { User } from '../user/user.model';
 import { TeamMember } from '../teamMember/teamMember.model';
+import { DateTime } from 'luxon';
+import { parseTimeToMinutes } from '../booking/booking.utils';
 
 const createPackagesIntoDB = async (payload: TPackages, files: any) => {
   // Check vendor existence
@@ -468,16 +470,33 @@ const updatePackagesHighlightStatusIntoDB = async (
 const getAvailabilityFromDB = async (
   query: Record<string, unknown>,
 ): Promise<TServiceSlots[]> => {
-  const { serviceId, date } = query as { serviceId: string; date: string };
-  if (!serviceId || !date) throw new AppError(400, 'Missing serviceId or date');
+  const { serviceId, date: rawDate } = query as {
+    serviceId: string;
+    date: string;
+  };
+  if (!serviceId || !rawDate)
+    throw new AppError(400, 'Missing serviceId or date');
+
+  const date = String(rawDate).slice(0, 10);
 
   const service = await Packages.findOne({ serviceId }).lean();
   if (!service) throw new AppError(404, 'Service not found');
 
-  const selectedDate = new Date(date);
-  const dayOfWeek = selectedDate
-    .toLocaleDateString('en-US', { weekday: 'long' })
-    .toLowerCase();
+  const vendorData = await Vendor.findById(service.vendor).lean();
+  const vendorTimezone = vendorData?.timeZone || 'UTC+0';
+
+  const now = DateTime.now().setZone(vendorTimezone);
+  const selectedDate = DateTime.fromISO(date, { zone: vendorTimezone });
+  if (!now.isValid || !selectedDate.isValid)
+    throw new AppError(400, 'Invalid date or vendor timezone');
+
+  const todayStr = now.toFormat('yyyy-MM-dd');
+  if (date < todayStr) return [];
+
+  const isToday = date === todayStr;
+  const currentMinutes = now.hour * 60 + now.minute;
+
+  const dayOfWeek = selectedDate.setLocale('en').toFormat('cccc').toLowerCase();
 
   const weeklySchedule = service.availability?.weeklySchedule || {};
   const schedule = weeklySchedule[dayOfWeek as keyof typeof weeklySchedule];
@@ -486,6 +505,7 @@ const getAvailabilityFromDB = async (
 
   const totalMembers = await TeamMember.countDocuments({
     vendor: service.vendor,
+    role: 'team_member',
     isActive: true,
     isDeleted: false,
   });
@@ -500,11 +520,18 @@ const getAvailabilityFromDB = async (
     else if (savedService.duration.includes('min'))
       slotDuration = parseInt(savedService.duration, 10);
 
-    const slots = generateTimeSlots(
+    const allSlots = generateTimeSlots(
       schedule.startTime,
       schedule.endTime,
       slotDuration,
     );
+
+    const slots = isToday
+      ? allSlots.filter(
+          (slot) =>
+            parseTimeToMinutes(slot.time.split(' - ')[0]) > currentMinutes,
+        )
+      : allSlots;
 
     const bookedCountAgg = await Booking.aggregate([
       {
