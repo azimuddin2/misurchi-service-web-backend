@@ -21,6 +21,17 @@ const BookingRequestSchema = new Schema<IBookingRequest>({
     type: Boolean,
     default: null,
   },
+  requestedBy: {
+    type: String,
+    enum: ['user', 'vendor'],
+  },
+  status: {
+    type: String,
+    enum: ['pending', 'approved', 'rejected'],
+  },
+  respondedAt: {
+    type: Date,
+  },
   updatedAt: {
     type: Date,
     default: Date.now,

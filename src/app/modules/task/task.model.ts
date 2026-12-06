@@ -25,6 +25,10 @@ const taskSchema = new Schema<TTask>(
       type: String,
       required: true,
     },
+    initiatorUser: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
     assignor: {
       type: Schema.Types.ObjectId,
       ref: 'TeamMember',
@@ -78,6 +82,71 @@ const taskSchema = new Schema<TTask>(
           type: Schema.Types.ObjectId,
           ref: 'TeamMember',
         },
+        authorUser: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+        },
+        authorName: {
+          type: String,
+        },
+        createdAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
+    history: [
+      {
+        action: {
+          type: String,
+          enum: [
+            'created',
+            'updated',
+            'reassigned',
+            'status_changed',
+            'commented',
+          ],
+          required: true,
+        },
+        actorUser: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+        },
+        actorMember: {
+          type: Schema.Types.ObjectId,
+          ref: 'TeamMember',
+        },
+        actorName: {
+          type: String,
+        },
+        fromMember: {
+          type: Schema.Types.ObjectId,
+          ref: 'TeamMember',
+        },
+        toMember: {
+          type: Schema.Types.ObjectId,
+          ref: 'TeamMember',
+        },
+        reason: {
+          type: String,
+        },
+        fromStatus: {
+          type: String,
+        },
+        toStatus: {
+          type: String,
+        },
+        text: {
+          type: String,
+        },
+        changes: [
+          {
+            _id: false,
+            field: { type: String },
+            from: { type: Schema.Types.Mixed },
+            to: { type: Schema.Types.Mixed },
+          },
+        ],
         createdAt: {
           type: Date,
           default: Date.now,

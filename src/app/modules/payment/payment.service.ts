@@ -26,6 +26,7 @@ import {
   bookingConfirmedTemplate,
   halfPaymentReceivedTemplate,
 } from './payment.emailTemplates';
+import { orderPaymentConfirmedTemplate } from '../order/order.emailTemplates';
 
 const createPayment = async (payload: TPayment) => {
   const session = await startSession();
@@ -66,6 +67,8 @@ const createPayment = async (payload: TPayment) => {
       config.currency,
       customerId,
       vendorStripeAccountId, // ✅ transfer to vendor connected account
+      undefined, // default platform fee
+      { paymentId: String(payment._id) }, // ✅ ties this session to this payment
     );
 
     await session.commitTransaction();
@@ -80,9 +83,26 @@ const createPayment = async (payload: TPayment) => {
 
 const confirmPayment = async (query: Record<string, any>) => {
   const { sessionId, paymentId } = query;
+
+  if (!sessionId || !paymentId || !mongoose.Types.ObjectId.isValid(paymentId)) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'Invalid payment confirmation link',
+    );
+  }
+
   const session = await startSession();
 
   const year = new Date().getFullYear();
+
+  const paymentPopulate = [
+    { path: 'user', select: 'name _id email phoneNumber profile' },
+    { path: 'vendor', select: 'name _id email phoneNumber profile' },
+  ];
+
+  // Set only once the Stripe session is proven to belong to this payment and
+  // has not been applied yet. If confirming then fails, this charge is refunded.
+  let refundablePaymentIntentId: string | undefined;
 
   try {
     const paymentSession =
@@ -90,29 +110,111 @@ const confirmPayment = async (query: Record<string, any>) => {
     const paymentIntentId = paymentSession.payment_intent as string;
 
     const isPaid = await StripePaymentService.isPaymentSuccess(sessionId);
-    if (!isPaid)
+    if (!isPaid || !paymentIntentId)
       throw new AppError(
         httpStatus.BAD_REQUEST,
         'Payment session is not completed',
       );
 
+    // ─── The Stripe session must belong to this payment ──────────
+    const targetPayment = await Payment.findById(paymentId).populate<{
+      user: { stripeCustomerId?: string } | null;
+    }>('user', 'stripeCustomerId');
+
+    if (!targetPayment)
+      throw new AppError(httpStatus.NOT_FOUND, 'Payment not found');
+
+    const boundPaymentId = paymentSession.metadata?.paymentId;
+
+    // Sessions created before the paymentId metadata existed carry no binding;
+    // for those, fall back to matching the Stripe customer. Checkout sessions
+    // expire after 24 hours, so this fallback can be removed a day after deploy.
+    const belongsToPayment = boundPaymentId
+      ? boundPaymentId === String(paymentId)
+      : Boolean(paymentSession.customer) &&
+        paymentSession.customer === targetPayment.user?.stripeCustomerId;
+
+    if (!belongsToPayment)
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        'This payment session does not belong to this payment',
+      );
+
+    // A Stripe charge can pay for one payment only
+    const usedElsewhere = await Payment.exists({
+      paymentIntentId,
+      _id: { $ne: paymentId },
+    });
+
+    if (usedElsewhere)
+      throw new AppError(
+        httpStatus.CONFLICT,
+        'This payment session has already been used',
+      );
+
+    // Duplicate check — this payment was already confirmed (e.g. the success
+    // URL was refreshed). Return it as-is: no second balance credit, referral
+    // point, notification or email.
+    const alreadyConfirmed = await Payment.findOne({
+      _id: paymentId,
+      status: PAYMENT_STATUS.paid,
+    }).populate(paymentPopulate);
+
+    if (alreadyConfirmed) {
+      // The customer paid a second checkout session for a payment that was
+      // already settled by another one — give that second charge back.
+      if (
+        boundPaymentId &&
+        alreadyConfirmed.paymentIntentId &&
+        alreadyConfirmed.paymentIntentId !== paymentIntentId
+      ) {
+        try {
+          await StripePaymentService.refund(paymentIntentId);
+        } catch (refundError: any) {
+          console.error('Duplicate charge refund error:', refundError.message);
+        }
+      }
+
+      return alreadyConfirmed;
+    }
+
+    refundablePaymentIntentId = paymentIntentId;
+
     session.startTransaction();
 
-    const payment = await Payment.findByIdAndUpdate(
-      paymentId,
+    // Only a payment that is not yet paid can be claimed, so two requests
+    // arriving at the same time cannot both run the steps below.
+    const payment = await Payment.findOneAndUpdate(
+      { _id: paymentId, status: { $ne: PAYMENT_STATUS.paid } },
       { status: PAYMENT_STATUS.paid, paymentIntentId },
       { new: true, session },
-    ).populate([
-      { path: 'user', select: 'name _id email phoneNumber profile' },
-      { path: 'vendor', select: 'name _id email phoneNumber profile' },
-    ]);
+    ).populate(paymentPopulate);
 
-    if (!payment) throw new AppError(httpStatus.NOT_FOUND, 'Payment not found');
+    if (!payment) {
+      // Another request confirmed it between the check above and this update
+      const confirmedMeanwhile = await Payment.findOne({
+        _id: paymentId,
+        status: PAYMENT_STATUS.paid,
+      }).populate(paymentPopulate);
+
+      if (confirmedMeanwhile) {
+        await session.abortTransaction();
+        return confirmedMeanwhile;
+      }
+
+      throw new AppError(httpStatus.NOT_FOUND, 'Payment not found');
+    }
 
     let referenceDoc: any;
+    let isOrderNewlyPaid = false;
 
     // ─── Product Order Payment ──────────────────────────────────
     if (payment.modelType === 'Order') {
+      const orderBeforePayment = await Order.findById(payment.reference)
+        .select('isPaid')
+        .session(session);
+      isOrderNewlyPaid = !orderBeforePayment?.isPaid;
+
       referenceDoc = await Order.findByIdAndUpdate(
         payment.reference,
         { trnId: payment.trnId, isPaid: true },
@@ -130,8 +232,8 @@ const confirmPayment = async (query: Record<string, any>) => {
       // 🔔 Order Payment Notifications
       await NotificationServices.insertNotificationIntoDB({
         receiver: payment.user,
-        message: '💰 Payment Successful!',
-        description: `Your payment of $${payment.price} for your order has been confirmed. Your order is now being processed.`,
+        message: '✅ Order Confirmed — Payment Successful',
+        description: `Your payment of $${payment.price} for order ${referenceDoc.orderId} has been received. Your order is now confirmed and being processed.`,
         reference: payment._id,
         model_type: ModeType.Payment,
       });
@@ -139,7 +241,7 @@ const confirmPayment = async (query: Record<string, any>) => {
       await NotificationServices.insertNotificationIntoDB({
         receiver: payment.vendor,
         message: '💰 Payment Received for an Order',
-        description: `A payment of $${payment.vendorAmount} has been received for a new order. Please check your dashboard to start processing.`,
+        description: `A payment of $${payment.vendorAmount} has been received for order ${referenceDoc.orderId}. The order is now confirmed — please check your dashboard to start processing.`,
         reference: payment._id,
         model_type: ModeType.Payment,
       });
@@ -331,16 +433,56 @@ const confirmPayment = async (query: Record<string, any>) => {
     await ReferralServices.awardReferralPoint(referredUserId);
 
     await session.commitTransaction();
+    refundablePaymentIntentId = undefined; // confirmed — nothing to refund from here on
+
+    // 📧 Order confirmation email — sent only after the payment is committed.
+    // A failed email must never reach the catch below, which refunds the payment.
+    if (payment.modelType === 'Order' && referenceDoc && isOrderNewlyPaid) {
+      try {
+        await sendEmail(
+          referenceDoc.customerEmail,
+          `✅ Order Confirmed — ${referenceDoc.orderId}`,
+          orderPaymentConfirmedTemplate(
+            referenceDoc,
+            payment.price,
+            payment.trnId,
+            year,
+          ),
+        );
+      } catch (emailError: any) {
+        console.error(
+          'Order confirmation email error:',
+          emailError?.message ?? emailError,
+        );
+      }
+    }
+
     return payment;
   } catch (error: any) {
-    await session.abortTransaction();
-    if (sessionId) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    if (refundablePaymentIntentId) {
+      // A request running at the same time may have confirmed this exact
+      // charge — then the payment is fine and must not be refunded.
+      const confirmedMeanwhile = await Payment.findOne({
+        _id: paymentId,
+        status: PAYMENT_STATUS.paid,
+        paymentIntentId: refundablePaymentIntentId,
+      }).populate(paymentPopulate);
+
+      if (confirmedMeanwhile) return confirmedMeanwhile;
+
+      // The customer was charged but the payment could not be recorded
       try {
-        await StripePaymentService.refund(sessionId);
+        await StripePaymentService.refund(refundablePaymentIntentId);
       } catch (refundError: any) {
         console.error('Refund error:', refundError.message);
       }
     }
+
+    if (error instanceof AppError) throw error;
     throw new AppError(httpStatus.BAD_GATEWAY, error.message);
   } finally {
     session.endSession();
@@ -438,7 +580,7 @@ const getAllPaymentFromDB = async (query: Record<string, unknown>) => {
 const getAllPaymentByAdminFromDB = async (query: Record<string, unknown>) => {
   const { ...filters } = query;
 
-  let paymentQuery = Payment.find({ isDeleted: false, status: 'paid' })
+  const paymentQuery = Payment.find({ isDeleted: false, status: 'paid' })
     .populate('vendor', 'businessName email')
     .populate('user')
     .populate({

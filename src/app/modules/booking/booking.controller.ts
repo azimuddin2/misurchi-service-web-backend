@@ -84,7 +84,11 @@ const getBookingById = catchAsync(async (req: Request, res: Response) => {
 
 const updateBookingRequest = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const result = await BookingServices.updateBookingRequestIntoDB(id, req.body);
+  const result = await BookingServices.updateBookingRequestIntoDB(
+    id,
+    req.body,
+    req.user,
+  );
 
   sendResponse(res, {
     statusCode: 201,
@@ -97,11 +101,13 @@ const updateBookingRequest = catchAsync(async (req: Request, res: Response) => {
 const bookingApprovedRequest = catchAsync(
   async (req: Request, res: Response) => {
     const { id } = req.params;
-    const vendorApproved = Boolean(req.body.vendorApproved);
+    const answer = req.body.approved ?? req.body.vendorApproved;
+    const vendorApproved = answer === true || answer === 'true';
 
     const updatedBooking = await BookingServices.bookingApprovedRequestIntoDB(
       id,
       vendorApproved,
+      req.user,
     );
 
     sendResponse(res, {

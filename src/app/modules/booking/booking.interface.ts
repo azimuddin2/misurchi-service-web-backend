@@ -11,12 +11,21 @@ export type TPaymentStatus =
 
 export type TBookingRequestType = 'none' | 'cancel' | 'reschedule';
 
+// Which side of the booking raised the request
+export type TBookingRequestParty = 'user' | 'vendor';
+
+export type TBookingRequestStatus = 'pending' | 'approved' | 'rejected';
+
 export interface IBookingRequest {
   type?: TBookingRequestType;
   reason?: string;
   newDate?: string;
   newTime?: string;
   vendorApproved?: boolean | null;
+  // Reschedule requests: who asked, and the other party's answer
+  requestedBy?: TBookingRequestParty;
+  status?: TBookingRequestStatus;
+  respondedAt?: Date;
   updatedAt?: Date;
 }
 

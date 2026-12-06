@@ -2,7 +2,7 @@ import mongoose, { Types } from 'mongoose';
 import AppError from '../../errors/AppError';
 import { TProduct } from '../product/product.interface';
 import { Product } from '../product/product.model';
-import { TOrder, TOrderRequest } from './order.interface';
+import { TOrder, TOrderRequest, TOrderStatus } from './order.interface';
 import { Order } from './order.model';
 import { UploadedFiles } from '../../interface/common.interface';
 import {
@@ -16,11 +16,12 @@ import { NotificationServices } from '../notification/notification.service';
 import { ModeType } from '../notification/notification.interface';
 import { sendEmail } from '../../utils/sendEmail';
 import {
-  orderConfirmedTemplate,
   orderDeliveredTemplate,
+  orderReceivedTemplate,
   orderRequestApprovedTemplate,
   orderRequestRejectedTemplate,
   orderRequestSubmittedTemplate,
+  orderShippedTemplate,
 } from './order.emailTemplates';
 
 const createOrderIntoDB = async (payload: TOrder) => {
@@ -72,8 +73,8 @@ const createOrderIntoDB = async (payload: TOrder) => {
   await Promise.all([
     NotificationServices.insertNotificationIntoDB({
       receiver: order.buyer,
-      message: '🛍️ Order Confirmed — Payment Required',
-      description: `Your order #${order.orderId} has been successfully placed. Please complete your payment to proceed. Orders are processed only after payment confirmation.`,
+      message: '🛍️ Order Received — Payment Pending',
+      description: `We have received your order ${order.orderId}. Please complete your payment — your order will be confirmed and processed only after payment.`,
       reference: order._id,
       model_type: ModeType.Order,
     }),
@@ -81,19 +82,19 @@ const createOrderIntoDB = async (payload: TOrder) => {
     NotificationServices.insertNotificationIntoDB({
       receiver: order.vendor,
       message: '📦 New Order Received',
-      description: `You have a new order #${order.orderId}. Please review and prepare for fulfillment once payment is confirmed.`,
+      description: `You have a new order ${order.orderId} awaiting payment. Please start fulfillment only after the payment is confirmed.`,
       reference: order._id,
       model_type: ModeType.Order,
     }),
   ]);
 
-  // 7️⃣ Send confirmation email to customer
+  // 7️⃣ Send acknowledgment email to customer (not a confirmation — payment is still pending)
   const year = new Date().getFullYear();
 
   await sendEmail(
     order.customerEmail,
-    `🛍️ Order Confirmed — #${order.orderId}`,
-    orderConfirmedTemplate(order, year),
+    `🛍️ Order Received – Payment Pending — ${order.orderId}`,
+    orderReceivedTemplate(order, year),
   );
 
   return order;
@@ -291,7 +292,7 @@ const requestOrderIntoDB = async (
 
 const updateOrderStatusIntoDB = async (
   id: string,
-  payload: { status: string },
+  payload: { status: TOrderStatus },
 ) => {
   const isOrderExists = await Order.findById(id);
 
@@ -299,24 +300,68 @@ const updateOrderStatusIntoDB = async (
     throw new AppError(404, 'This order is not found');
   }
 
-  const result = await Order.findByIdAndUpdate(id, payload, { new: true });
+  // An order is confirmed and processed only after payment
+  if (payload.status !== 'pending' && !isOrderExists.isPaid) {
+    throw new AppError(
+      400,
+      'Payment for this order is still pending. An order can be shipped or delivered only after the payment is completed.',
+    );
+  }
+
+  const isStatusChanged = isOrderExists.status !== payload.status;
+
+  const result = await Order.findByIdAndUpdate(
+    id,
+    { status: payload.status },
+    { new: true },
+  );
+
+  // Same status sent again — nothing new to tell the buyer
+  if (!isStatusChanged) {
+    return result;
+  }
 
   // 🔔 Notify buyer
+  const statusNotifications: Record<
+    TOrderStatus,
+    { message: string; description: string }
+  > = {
+    pending: {
+      message: 'Order Status Updated',
+      description: `The status of your order ${isOrderExists.orderId} has been updated to "pending".`,
+    },
+    shipped: {
+      message: '🚚 Order Shipped',
+      description: `Your order ${isOrderExists.orderId} has been shipped and is on its way to you.`,
+    },
+    delivered: {
+      message: '📦 Order Delivered',
+      description: `Your order ${isOrderExists.orderId} has been delivered. We hope you love your purchase!`,
+    },
+  };
+
   await NotificationServices.insertNotificationIntoDB({
     receiver: isOrderExists.buyer,
-    message: 'Order Status Updated',
-    description: `The status of your order (${isOrderExists.orderId}) has been updated to "${payload.status}".`,
+    ...statusNotifications[payload.status],
     reference: result?._id,
     model_type: ModeType.Order,
   });
 
-  // 📧 Send email only when order is delivered
-  if (payload.status === 'delivered') {
-    const year = new Date().getFullYear();
+  // 📧 Email the buyer when the order is shipped, and again when it is delivered
+  const year = new Date().getFullYear();
 
+  if (payload.status === 'shipped') {
     await sendEmail(
       isOrderExists.customerEmail,
-      `📦 Order Delivered — #${isOrderExists.orderId}`,
+      `🚚 Order Shipped — ${isOrderExists.orderId}`,
+      orderShippedTemplate(isOrderExists, year),
+    );
+  }
+
+  if (payload.status === 'delivered') {
+    await sendEmail(
+      isOrderExists.customerEmail,
+      `📦 Order Delivered — ${isOrderExists.orderId}`,
       orderDeliveredTemplate(isOrderExists, year),
     );
   }

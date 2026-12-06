@@ -15,7 +15,7 @@ import { Vendor } from '../vendor/vendor.model';
 import { User } from '../user/user.model';
 import { TeamMember } from '../teamMember/teamMember.model';
 import { DateTime } from 'luxon';
-import { parseTimeToMinutes } from '../booking/booking.utils';
+import { parseTimeToMinutes, resolveTimeZone } from '../booking/booking.utils';
 
 const createPackagesIntoDB = async (payload: TPackages, files: any) => {
   // Check vendor existence
@@ -483,7 +483,8 @@ const getAvailabilityFromDB = async (
   if (!service) throw new AppError(404, 'Service not found');
 
   const vendorData = await Vendor.findById(service.vendor).lean();
-  const vendorTimezone = vendorData?.timeZone || 'UTC+0';
+  // Same timezone handling as booking creation, so a slot shown here is bookable
+  const vendorTimezone = resolveTimeZone(vendorData?.timeZone);
 
   const now = DateTime.now().setZone(vendorTimezone);
   const selectedDate = DateTime.fromISO(date, { zone: vendorTimezone });
