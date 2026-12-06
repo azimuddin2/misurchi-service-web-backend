@@ -46,7 +46,8 @@ router.patch(
 
 router.put(
   '/update-request/:id',
-  auth('vendor', 'team_member'),
+  auth('user', 'vendor', 'team_member'),
+  validateRequest(BookingValidations.respondBookingRequestValidationSchema),
   BookingControllers.bookingApprovedRequest,
 );
 

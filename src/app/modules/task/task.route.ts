@@ -35,6 +35,20 @@ router.patch(
 );
 
 router.put(
+  '/reassign/:id',
+  auth('vendor', 'team_member'),
+  validateRequest(TaskValidations.reassignTaskValidationSchema),
+  TaskControllers.reassignTask,
+);
+
+router.post(
+  '/:id/comments',
+  auth('vendor', 'team_member'),
+  validateRequest(TaskValidations.addNoteValidationSchema),
+  TaskControllers.addTaskComment,
+);
+
+router.put(
   '/update-status/:id',
   auth('vendor', 'team_member'),
   validateRequest(TaskValidations.updateTaskStatusValidationSchema),

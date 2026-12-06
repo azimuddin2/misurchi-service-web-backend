@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { DateTime } from 'luxon';
 import AppError from '../../errors/AppError';
 import { TeamMember } from '../teamMember/teamMember.model';
 import { Booking } from './booking.model';
@@ -8,13 +9,81 @@ export const generateBookingId = (): string => {
   return `#BKG-${randomNumber}`;
 };
 
+// "11:00 AM", "11:00 am", "11:00 a.m." and 24-hour "13:00" are all accepted
 export const parseTimeToMinutes = (str: string) => {
-  const [time, modifier] = str.trim().split(' ');
+  const [time, rawModifier = ''] = str.trim().split(/\s+/);
+  const modifier = rawModifier.replace(/\./g, '').toUpperCase();
   const [h, m] = time.split(':').map(Number);
   let hours = h + (modifier === 'PM' && h !== 12 ? 12 : 0);
   if (modifier === 'AM' && h === 12) hours = 0;
   return hours * 60 + (m || 0);
 };
+
+// A booking date is a calendar day ("2026-11-09"), not a moment in time.
+// Clients sometimes send a full timestamp ("2026-11-09T05:00:00.000Z");
+// only its calendar part is the day the customer picked. Converting that
+// timestamp into the vendor's timezone would shift it to the previous day
+// for vendors west of the customer, which is how a same-day booking ended
+// up rejected as "a past date".
+export const toCalendarDate = (value: unknown) => {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value ?? '').trim());
+
+  if (!match || !DateTime.fromISO(match[1]).isValid) {
+    throw new AppError(400, 'Invalid date. Use the format YYYY-MM-DD.');
+  }
+
+  return match[1];
+};
+
+// The vendor's timezone as something luxon understands. Stored values vary
+// ("UTC-5", "GMT+6", "(UTC-05:00) Eastern Time", "America/New_York"); an
+// unreadable one must never make every date look like the past, so it
+// falls back to UTC.
+export const resolveTimeZone = (timeZone?: string | null) => {
+  const raw = String(timeZone ?? '').trim();
+  const normalized = raw.replace(/[−–—]/g, '-').replace(/^GMT/i, 'UTC');
+  const candidates = [raw, normalized];
+
+  const offset = /(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?/i.exec(
+    normalized,
+  );
+  if (offset) {
+    const minutes = offset[3] && offset[3] !== '00' ? `:${offset[3]}` : '';
+    candidates.push(`UTC${offset[1]}${Number(offset[2])}${minutes}`);
+  }
+
+  return (
+    candidates.find((zone) => zone && DateTime.now().setZone(zone).isValid) ||
+    'UTC'
+  );
+};
+
+// Is this slot still ahead of "now" on the vendor's own clock?
+export const getSlotTimeStatus = (
+  calendarDate: string,
+  time: string,
+  timeZone?: string | null,
+  now: DateTime = DateTime.now(),
+): 'past_date' | 'past_time' | 'upcoming' => {
+  const vendorNow = now.setZone(resolveTimeZone(timeZone));
+  const todayStr = vendorNow.toFormat('yyyy-MM-dd');
+
+  if (calendarDate < todayStr) return 'past_date';
+
+  if (calendarDate === todayStr) {
+    const slotStart = parseTimeToMinutes(time.split(' - ')[0]);
+    if (slotStart <= vendorNow.hour * 60 + vendorNow.minute) return 'past_time';
+  }
+
+  return 'upcoming';
+};
+
+// Weekday of a calendar date ("monday" … "sunday"); the same everywhere
+export const getWeekDay = (calendarDate: string) =>
+  DateTime.fromISO(calendarDate, { zone: 'UTC' })
+    .setLocale('en')
+    .toFormat('cccc')
+    .toLowerCase();
 
 export const isTimeOverlapping = (timeA: string, timeB: string) => {
   const [aStartStr, aEndStr] = timeA.split(' - ');

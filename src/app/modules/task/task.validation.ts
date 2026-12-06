@@ -68,6 +68,26 @@ const updateTaskValidationSchema = z.object({
       .optional(),
 
     reviewers: z.array(z.string()).optional(),
+
+    // Why the task is being handed over, when assignTeamMember changes
+    reason: z.string().optional(),
+  }),
+});
+
+const reassignTaskValidationSchema = z.object({
+  body: z.object({
+    assignTeamMember: z
+      .string({
+        required_error: 'Team member is required',
+      })
+      .min(1, 'Team member is required'),
+
+    reason: z
+      .string({
+        required_error: 'Reason for reassignment is required',
+      })
+      .trim()
+      .min(1, 'Reason for reassignment is required'),
   }),
 });
 
@@ -75,6 +95,7 @@ const updateTaskStatusValidationSchema = z.object({
   body: z
     .object({
       status: z.enum([...TaskStatus] as [string, ...string[]]),
+      note: z.string().optional(),
       blockedInfo: z
         .object({
           reason: z.string({
@@ -94,24 +115,17 @@ const updateTaskStatusValidationSchema = z.object({
           'blockedInfo (reason, resolver) is required when status is Blocked/Dependencies',
         path: ['blockedInfo'],
       },
-    )
-    .refine(
-      (data) =>
-        data.status !== 'Needs Review' ||
-        (Array.isArray(data.reviewers) && data.reviewers.length > 0),
-      {
-        message:
-          'At least one reviewer is required when status is Needs Review',
-        path: ['reviewers'],
-      },
     ),
 });
 
 const addNoteValidationSchema = z.object({
   body: z.object({
-    text: z.string({
-      required_error: 'Note text is required',
-    }),
+    text: z
+      .string({
+        required_error: 'Note text is required',
+      })
+      .trim()
+      .min(1, 'Note text is required'),
     status: z.enum([...TaskStatus] as [string, ...string[]]).optional(),
   }),
 });
@@ -119,6 +133,7 @@ const addNoteValidationSchema = z.object({
 export const TaskValidations = {
   createTaskValidationSchema,
   updateTaskValidationSchema,
+  reassignTaskValidationSchema,
   updateTaskStatusValidationSchema,
   addNoteValidationSchema,
 };

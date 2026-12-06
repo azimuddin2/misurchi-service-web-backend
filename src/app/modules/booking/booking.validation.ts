@@ -102,6 +102,22 @@ const updateBookingValidationSchema = z.object({
   }),
 });
 
+const booleanLike = z.union([z.boolean(), z.enum(['true', 'false'])]);
+
+// `approved` is the answer to a request; `vendorApproved` is the older name for it
+const respondBookingRequestValidationSchema = z.object({
+  body: z
+    .object({
+      approved: booleanLike.optional(),
+      vendorApproved: booleanLike.optional(),
+    })
+    .refine(
+      (body) =>
+        body.approved !== undefined || body.vendorApproved !== undefined,
+      { message: 'approved is required (true or false)' },
+    ),
+});
+
 const assignedMemberValidationSchema = z.object({
   body: z.object({
     assignedToMember: z
@@ -119,6 +135,7 @@ const updateBookingStatusValidationSchema = z.object({
 export const BookingValidations = {
   createBookingValidationSchema,
   updateBookingValidationSchema,
+  respondBookingRequestValidationSchema,
   assignedMemberValidationSchema,
   updateBookingStatusValidationSchema,
 };

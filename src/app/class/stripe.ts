@@ -97,14 +97,25 @@ class StripeServices<T> {
 
   public async refund(payment_intent: string, amount?: number) {
     try {
+      // When the charge was routed to a vendor's connected account, pull the
+      // money back from the vendor and return the platform fee as well;
+      // otherwise the platform alone would fund the refund.
+      const intent =
+        await this.stripe().paymentIntents.retrieve(payment_intent);
+      const connectOptions = intent.transfer_data?.destination
+        ? { reverse_transfer: true, refund_application_fee: true }
+        : {};
+
       if (amount) {
         return await this.stripe().refunds.create({
           payment_intent: payment_intent,
           amount: Math.round(amount),
+          ...connectOptions,
         });
       }
       return await this.stripe().refunds.create({
         payment_intent: payment_intent,
+        ...connectOptions,
       });
     } catch (error) {
       this.handleError(error, 'Error processing refund');
@@ -149,6 +160,7 @@ class StripeServices<T> {
     customer: string,
     vendorAccountId?: string,
     platformFeePercent: number = 10,
+    metadata?: Record<string, string>,
   ) {
     try {
       const lineItems = products.map((p) => ({
@@ -179,6 +191,7 @@ class StripeServices<T> {
           },
         }),
         invoice_creation: { enabled: true },
+        ...(metadata && { metadata }),
       });
     } catch (error) {
       this.handleError(error, 'Error creating checkout session');

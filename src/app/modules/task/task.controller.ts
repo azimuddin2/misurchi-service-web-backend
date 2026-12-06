@@ -1,22 +1,10 @@
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
-import AppError from '../../errors/AppError';
-import { TeamMember } from '../teamMember/teamMember.model';
 import { TaskServices } from './task.service';
 import { Request, Response } from 'express';
 
 const createTask = catchAsync(async (req: Request, res: Response) => {
-  const loggedInTeamMember = await TeamMember.findOne({
-    user: req.user.userId,
-    isDeleted: false,
-  });
-
-  const payload = {
-    ...req.body,
-    assignor: loggedInTeamMember?._id || undefined,
-  };
-
-  const result = await TaskServices.createTaskIntoDB(payload);
+  const result = await TaskServices.createTaskIntoDB(req.body, req.user);
 
   sendResponse(res, {
     statusCode: 201,
@@ -27,7 +15,7 @@ const createTask = catchAsync(async (req: Request, res: Response) => {
 });
 
 const getAllTasks = catchAsync(async (req: Request, res: Response) => {
-  const result = await TaskServices.getAllTasksFromDB(req.query);
+  const result = await TaskServices.getAllTasksFromDB(req.query, req.user);
 
   sendResponse(res, {
     statusCode: 200,
@@ -44,6 +32,7 @@ const getTasksByTeamMemberId = catchAsync(
     const result = await TaskServices.getTasksByTeamMemberIdFromDB(
       userId,
       req.query,
+      req.user,
     );
     sendResponse(res, {
       statusCode: 200,
@@ -57,7 +46,7 @@ const getTasksByTeamMemberId = catchAsync(
 
 const getTaskById = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const result = await TaskServices.getTaskByIdFromDB(id);
+  const result = await TaskServices.getTaskByIdFromDB(id, req.user);
 
   sendResponse(res, {
     statusCode: 200,
@@ -69,7 +58,7 @@ const getTaskById = catchAsync(async (req: Request, res: Response) => {
 
 const updateTask = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const result = await TaskServices.updateTaskIntoDB(id, req.body);
+  const result = await TaskServices.updateTaskIntoDB(id, req.user, req.body);
 
   sendResponse(res, {
     statusCode: 200,
@@ -82,15 +71,6 @@ const updateTask = catchAsync(async (req: Request, res: Response) => {
 const updateTaskStatus = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
 
-  const loggedInTeamMember = await TeamMember.findOne({
-    user: req.user.userId,
-    isDeleted: false,
-  });
-
-  if (!loggedInTeamMember) {
-    throw new AppError(404, 'Team member not found for logged in user');
-  }
-
   const payload = {
     status: req.body.status,
     note: req.body.note,
@@ -100,7 +80,7 @@ const updateTaskStatus = catchAsync(async (req: Request, res: Response) => {
 
   const result = await TaskServices.updateTaskStatusIntoDB(
     id,
-    loggedInTeamMember._id.toString(),
+    req.user,
     payload,
   );
 
@@ -112,9 +92,38 @@ const updateTaskStatus = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const reassignTask = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const result = await TaskServices.reassignTaskIntoDB(id, req.user, {
+    assignTeamMember: req.body.assignTeamMember,
+    reason: req.body.reason,
+  });
+
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: 'Task reassigned successfully.',
+    data: result,
+  });
+});
+
+const addTaskComment = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const result = await TaskServices.addTaskCommentIntoDB(id, req.user, {
+    text: req.body.text,
+  });
+
+  sendResponse(res, {
+    statusCode: 201,
+    success: true,
+    message: 'Comment added successfully.',
+    data: result,
+  });
+});
+
 const deleteTask = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const result = await TaskServices.deleteTaskFromDB(id);
+  const result = await TaskServices.deleteTaskFromDB(id, req.user);
 
   sendResponse(res, {
     statusCode: 200,
@@ -131,5 +140,7 @@ export const TaskControllers = {
   getTaskById,
   updateTask,
   updateTaskStatus,
+  reassignTask,
+  addTaskComment,
   deleteTask,
 };

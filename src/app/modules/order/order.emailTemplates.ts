@@ -1,10 +1,48 @@
-export const orderConfirmedTemplate = (order: any, year: number) => `
+type TOrderEmailLayout = {
+  title: string;
+  subtitle: string;
+  icon: string;
+  customerName?: string;
+  intro: string;
+  detailRows: string[];
+  note: string;
+  noteStyle?: 'info' | 'warning';
+  year: number;
+};
+
+const detailRow = (label: string, value: string, first = false) =>
+  `<p style="margin:${first ? '0' : '6px 0 0'};font-size:14px;color:#6b7280;">${label}: ${value}</p>`;
+
+const plainValue = (value: string | number) =>
+  `<span style="color:#111827;font-weight:500;">${value}</span>`;
+
+const statusValue = (value: string, color: string) =>
+  `<span style="color:${color};font-weight:600;">${value}</span>`;
+
+// Shared layout for the order lifecycle emails (received, payment confirmed, shipped)
+const orderEmailLayout = ({
+  title,
+  subtitle,
+  icon,
+  customerName,
+  intro,
+  detailRows,
+  note,
+  noteStyle = 'info',
+  year,
+}: TOrderEmailLayout) => {
+  const noteBox =
+    noteStyle === 'warning'
+      ? { background: '#fffbeb', border: '#fcd34d', color: '#92400e' }
+      : { background: '#f8fdf9', border: '#d4f0e0', color: '#555555' };
+
+  return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Order Confirmed</title>
+  <title>${title}</title>
 </head>
 <body style="margin:0;padding:0;font-family:'Segoe UI',Arial,sans-serif;background-color:#f0f4f0;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f0f4f0;padding:40px 0;">
@@ -16,10 +54,10 @@ export const orderConfirmedTemplate = (order: any, year: number) => `
           <tr>
             <td align="center" style="background:linear-gradient(135deg,#0AA84C 0%,#078a3e 100%);padding:40px 40px 30px;">
               <div style="width:60px;height:60px;background-color:rgba(255,255,255,0.2);border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;">
-                <span style="font-size:28px;">🛍️</span>
+                <span style="font-size:28px;">${icon}</span>
               </div>
-              <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:700;letter-spacing:0.5px;">Order Confirmed</h1>
-              <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:14px;">Payment required to proceed</p>
+              <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:700;letter-spacing:0.5px;">${title}</h1>
+              <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:14px;">${subtitle}</p>
             </td>
           </tr>
 
@@ -27,28 +65,25 @@ export const orderConfirmedTemplate = (order: any, year: number) => `
           <tr>
             <td style="padding:40px;">
               <p style="font-size:15px;color:#444444;margin:0 0 24px;line-height:1.6;">
-                Hi <strong>${order.customerName || 'there'}</strong>,
+                Hi <strong>${customerName || 'there'}</strong>,
               </p>
 
               <p style="font-size:15px;color:#555555;margin:0 0 28px;line-height:1.7;text-align:center;">
-                Your order <strong>#${order.orderId}</strong> has been placed successfully. Please complete your payment to proceed — orders are processed only after payment confirmation.
+                ${intro}
               </p>
 
               <!-- Order Details Box -->
               <div style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:20px 24px;margin-bottom:28px;">
                 <p style="margin:0 0 8px;font-size:13px;font-weight:600;color:#374151;text-transform:uppercase;letter-spacing:0.5px;">Order Details</p>
-                <p style="margin:0;font-size:14px;color:#6b7280;">Order ID: <span style="color:#111827;font-weight:500;">#${order.orderId}</span></p>
-                <p style="margin:6px 0 0;font-size:14px;color:#6b7280;">Total Items: <span style="color:#111827;font-weight:500;">${order.products?.length ?? 0}</span></p>
-                <p style="margin:6px 0 0;font-size:14px;color:#6b7280;">Total Price: <span style="color:#111827;font-weight:500;">$${order.totalPrice}</span></p>
-                <p style="margin:6px 0 0;font-size:14px;color:#6b7280;">Payment Status: <span style="color:#d97706;font-weight:600;">Pending</span></p>
+                ${detailRows.join('\n                ')}
               </div>
 
-              <!-- Action Note -->
-              <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#fffbeb;border:1px solid #fcd34d;border-radius:8px;margin-bottom:8px;">
+              <!-- Note -->
+              <table width="100%" cellpadding="0" cellspacing="0" style="background-color:${noteBox.background};border:1px solid ${noteBox.border};border-radius:8px;margin-bottom:8px;">
                 <tr>
                   <td style="padding:14px 20px;text-align:center;">
-                    <p style="margin:0;font-size:13px;color:#92400e;line-height:1.6;">
-                      ⚠️ &nbsp;Please complete your payment from your dashboard to confirm this order.
+                    <p style="margin:0;font-size:13px;color:${noteBox.color};line-height:1.6;">
+                      ${note}
                     </p>
                   </td>
                 </tr>
@@ -72,6 +107,84 @@ export const orderConfirmedTemplate = (order: any, year: number) => `
   </table>
 </body>
 </html>`;
+};
+
+// Stage 1 — order placed, payment still pending (never say "Confirmed" here)
+export const orderReceivedTemplate = (order: any, year: number) =>
+  orderEmailLayout({
+    title: 'Order Received',
+    subtitle: 'Payment Pending',
+    icon: '🛍️',
+    customerName: order.customerName,
+    intro: `We have received your order <strong>${order.orderId}</strong>. It is not confirmed yet — your order will be confirmed and processed once your payment is completed.`,
+    detailRows: [
+      detailRow('Order ID', plainValue(order.orderId), true),
+      detailRow('Total Items', plainValue(order.products?.length ?? 0)),
+      detailRow('Total Price', plainValue(`$${order.totalPrice}`)),
+      detailRow('Payment Status', statusValue('Pending', '#d97706')),
+    ],
+    note: '⚠️ &nbsp;Please complete your payment from your dashboard to confirm this order.',
+    noteStyle: 'warning',
+    year,
+  });
+
+// Stage 2 — payment successful, order is now confirmed
+export const orderPaymentConfirmedTemplate = (
+  order: any,
+  amountPaid: number,
+  transactionId: string | undefined,
+  year: number,
+) =>
+  orderEmailLayout({
+    title: 'Order Confirmed',
+    subtitle: 'Payment received successfully',
+    icon: '✅',
+    customerName: order.customerName,
+    intro: `Thank you! Your payment has been received and your order <strong>${order.orderId}</strong> is now <strong>confirmed</strong>. The vendor will start processing it shortly.`,
+    detailRows: [
+      detailRow('Order ID', plainValue(order.orderId), true),
+      detailRow('Total Items', plainValue(order.products?.length ?? 0)),
+      detailRow('Amount Paid', plainValue(`$${amountPaid}`)),
+      ...(transactionId
+        ? [detailRow('Transaction ID', plainValue(transactionId))]
+        : []),
+      detailRow('Payment Status', statusValue('Paid', '#0AA84C')),
+    ],
+    note: "💡 &nbsp;We'll send you another email as soon as your order is shipped.",
+    year,
+  });
+
+// Stage 3 — vendor marked the order as shipped
+export const orderShippedTemplate = (order: any, year: number) => {
+  const billing = order.billingDetails;
+  const address = billing
+    ? [
+        billing.address,
+        billing.city,
+        billing.state,
+        billing.zipCode,
+        billing.country,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
+
+  return orderEmailLayout({
+    title: 'Order Shipped',
+    subtitle: 'Your order is on its way',
+    icon: '🚚',
+    customerName: order.customerName,
+    intro: `Good news! Your order <strong>${order.orderId}</strong> has been <strong>shipped</strong> and is on its way to you.`,
+    detailRows: [
+      detailRow('Order ID', plainValue(order.orderId), true),
+      detailRow('Total Items', plainValue(order.products?.length ?? 0)),
+      ...(address ? [detailRow('Shipping To', plainValue(address))] : []),
+      detailRow('Status', statusValue('Shipped', '#0AA84C')),
+    ],
+    note: "💡 &nbsp;You'll receive another email once your order has been delivered.",
+    year,
+  });
+};
 
 export const orderRequestSubmittedTemplate = (
   order: any,
@@ -345,13 +458,13 @@ export const orderDeliveredTemplate = (order: any, year: number) => `
               </p>
 
               <p style="font-size:15px;color:#555555;margin:0 0 28px;line-height:1.7;text-align:center;">
-                Your order <strong>#${order.orderId}</strong> has been <strong>delivered</strong>. We hope you love your purchase!
+                Your order <strong>${order.orderId}</strong> has been <strong>delivered</strong>. We hope you love your purchase!
               </p>
 
               <!-- Details Box -->
               <div style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:20px 24px;margin-bottom:28px;">
                 <p style="margin:0 0 8px;font-size:13px;font-weight:600;color:#374151;text-transform:uppercase;letter-spacing:0.5px;">Order Details</p>
-                <p style="margin:0;font-size:14px;color:#6b7280;">Order ID: <span style="color:#111827;font-weight:500;">#${order.orderId}</span></p>
+                <p style="margin:0;font-size:14px;color:#6b7280;">Order ID: <span style="color:#111827;font-weight:500;">${order.orderId}</span></p>
                 <p style="margin:6px 0 0;font-size:14px;color:#6b7280;">Status: <span style="color:#0AA84C;font-weight:600;">Delivered</span></p>
               </div>
 
