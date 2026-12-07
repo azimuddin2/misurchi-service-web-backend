@@ -141,17 +141,16 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
     };
   }
 
-  // Only NOT-YET-PAID completed referrals count toward the current
-  // balance. Once paid via an approved PayoutRequest, they must drop
-  // out of this figure — otherwise a vendor who already got paid would
-  // still show that same reward as "current worth".
+  // The month filter is deliberately NOT applied here: these are the
+  // vendor's all-time totals. Filtering them by month made "Total Points
+  // Earned" read 0 for any vendor whose referrals completed in an
+  // earlier month.
   const completedReferrals = await Referral.find({
     referrerId: vendorId,
     status: 'completed',
-    paidOut: false,
-    ...dateFilter,
-  }).select('businessName completedAt pointsAwarded rewardValue');
+  }).select('businessName completedAt pointsAwarded rewardValue paidOut');
 
+  // The month only narrows the activity list.
   const allReferrals = await Referral.find({
     referrerId: vendorId,
     ...dateFilter,
@@ -161,16 +160,19 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
       'businessName status pointsAwarded createdAt completedAt rewardValue',
     );
 
-  // totalPoints must come from the SAME data set as worthEquivalent
-  // (unpaid, month-filtered completed referrals) — not
-  // vendor.totalReferralPoints, which is an all-time running balance
-  // that can drift out of sync after payouts.
+  // Total points EARNED: every completed referral, paid out or not.
+  // Summed from the referral records, not vendor.totalReferralPoints,
+  // which is decremented on payout.
   const totalPoints = completedReferrals.reduce(
     (sum, referral) => sum + (referral.pointsAwarded ?? 0),
     0,
   );
 
+  // Worth equivalent is the CURRENT balance: only not-yet-paid referrals.
+  // Once paid via an approved PayoutRequest they drop out of this figure,
+  // which is the same amount createPayoutRequest pays out.
   const worthEquivalent = completedReferrals
+    .filter((referral) => !referral.paidOut)
     .reduce((sum, referral) => sum + (referral.rewardValue ?? 0), 0)
     .toFixed(2);
 
@@ -291,25 +293,28 @@ const getAllVendorReferralStatsFromDB = async (
 
   const vendorIds = vendors.map((vendor) => vendor._id);
 
-  const unpaidTotalsByVendor = await Referral.aggregate([
+  const totalsByVendor = await Referral.aggregate([
     {
       $match: {
         referrerId: { $in: vendorIds },
         status: 'completed',
-        paidOut: false,
       },
     },
     {
+      // Same rule as getReferralStats: points are all-time earned, worth
+      // is the not-yet-paid balance.
       $group: {
         _id: '$referrerId',
         totalPoints: { $sum: '$pointsAwarded' },
-        worthEquivalent: { $sum: '$rewardValue' },
+        worthEquivalent: {
+          $sum: { $cond: [{ $eq: ['$paidOut', true] }, 0, '$rewardValue'] },
+        },
       },
     },
   ]);
 
   const totalsMap = new Map(
-    unpaidTotalsByVendor.map((entry) => [
+    totalsByVendor.map((entry) => [
       entry._id.toString(),
       {
         totalPoints: entry.totalPoints,
