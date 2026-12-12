@@ -429,11 +429,12 @@ const confirmPayment = async (query: Record<string, any>) => {
       { session },
     );
 
-    const referredUserId = (payment.user as any)._id;
-    await ReferralServices.awardReferralPoint(referredUserId);
-
     await session.commitTransaction();
     refundablePaymentIntentId = undefined; // confirmed — nothing to refund from here on
+
+    // Referral points only for a payment that is committed (never throws)
+    const referredUserId = (payment.user as any)._id;
+    await ReferralServices.awardReferralPoint(referredUserId);
 
     // 📧 Order confirmation email — sent only after the payment is committed.
     // A failed email must never reach the catch below, which refunds the payment.
