@@ -14,9 +14,13 @@ export const BookingStatus: TBookingStatus[] = [
 
 export const PaymentType: TPaymentType[] = ['half', 'full', 'later'];
 
+// 'half-paid' is set when the first 50% of a half-payment booking is paid.
+// Leaving it out made every booking.save() on such a booking fail validation,
+// which is why half-paid bookings could not be rescheduled.
 export const PaymentStatus: TPaymentStatus[] = [
   'pending',
   'paid',
+  'half-paid',
   'refunded',
   'failed',
 ];

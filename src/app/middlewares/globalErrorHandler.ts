@@ -44,6 +44,16 @@ const globalErrorHandler: ErrorRequestHandler = (
     statusCode = simplifiedError?.statusCode;
     message = simplifiedError?.message;
     errorSources = simplifiedError?.errorSources;
+  } else if (err?.name === 'MulterError') {
+    // Upload limits set on the route (e.g. 5 MB per image, 10 images)
+    statusCode = 400;
+    const multerMessages: Record<string, string> = {
+      LIMIT_FILE_SIZE: 'Each image must be 5 MB or smaller',
+      LIMIT_FILE_COUNT: 'Too many files uploaded',
+      LIMIT_UNEXPECTED_FILE: `Unexpected file field "${err?.field}"`,
+    };
+    message = multerMessages[err?.code] ?? err?.message;
+    errorSources = [{ path: err?.field ?? '', message }];
   } else if (err instanceof AppError) {
     statusCode = err?.statusCode;
     message = err?.message;

@@ -73,6 +73,8 @@ export const uploadManyToS3 = async (
         Bucket: config.aws_bucket as string,
         Key: fileKey,
         Body: file?.buffer,
+        // Without it S3 serves images as binary downloads
+        ContentType: file?.mimetype,
       });
 
       await s3Client.send(command);
@@ -83,9 +85,20 @@ export const uploadManyToS3 = async (
 
     const uploadedUrls = await Promise.all(uploadPromises);
     return uploadedUrls;
-  } catch (error) {
-    console.log(error);
-    throw new Error('File Upload failed');
+  } catch (error: any) {
+    // Keep the S3 reason (AccessDenied, NoSuchBucket, InvalidAccessKeyId,
+    // PermanentRedirect for a wrong region, ...) so the failure can be traced
+    console.error('S3 upload error:', {
+      name: error?.name,
+      message: error?.message,
+      httpStatusCode: error?.$metadata?.httpStatusCode,
+      bucket: config.aws_bucket,
+      region: config.aws_region,
+    });
+    throw new AppError(
+      500,
+      `Image upload failed${error?.name ? ` (${error.name})` : ''}. Please try again.`,
+    );
   }
 };
 
