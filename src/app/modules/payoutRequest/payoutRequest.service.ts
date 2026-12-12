@@ -7,6 +7,8 @@ import { PayoutRequest } from './payoutRequest.model';
 import { Vendor } from '../vendor/vendor.model';
 import { User } from '../user/user.model';
 import { Referral } from '../referral/referral.model';
+import { ReferralSettings } from '../referralSettings/referralSettings.model';
+import { DEFAULT_MIN_PAYOUT_AMOUNT } from '../referralSettings/referralSettings.constant';
 import QueryBuilder from '../../builder/QueryBuilder';
 import { NotificationServices } from '../notification/notification.service';
 import { ModeType } from '../notification/notification.interface';
@@ -39,10 +41,16 @@ const createPayoutRequest = async (vendorId: Types.ObjectId) => {
     0,
   );
 
-  if (availableBalance < 2) {
+  // Set by the admin in the referral settings; the stats API reports the same number
+  const referralSettings =
+    await ReferralSettings.findOne().select('minPayoutAmount');
+  const minPayoutAmount =
+    referralSettings?.minPayoutAmount ?? DEFAULT_MIN_PAYOUT_AMOUNT;
+
+  if (availableBalance < minPayoutAmount) {
     throw new AppError(
       httpStatus.BAD_REQUEST,
-      `Minimum payout is $200. You have $${availableBalance.toFixed(2)}`,
+      `Minimum payout is $${minPayoutAmount.toFixed(2)}. You have $${availableBalance.toFixed(2)}`,
     );
   }
 

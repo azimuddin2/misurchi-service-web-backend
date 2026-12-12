@@ -261,9 +261,11 @@ const confirmPayment = async (query: Record<string, any>) => {
       `${isUserExist.fullName} has successfully purchased the ${plan.name} subscription plan for $${plan.cost}.`,
     );
 
+    await session.commitTransaction();
+
+    // Referral points only for a payment that is committed (never throws)
     await ReferralServices.awardReferralPoint(userId as any);
 
-    await session.commitTransaction();
     return payment;
   } catch (error: any) {
     await session.abortTransaction();

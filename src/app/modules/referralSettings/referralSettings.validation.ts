@@ -13,6 +13,11 @@ const updateReferralSettingsValidationSchema = z.object({
         required_error: 'Point value is required',
       })
       .min(0, 'Point value cannot be negative'),
+
+    minPayoutAmount: z
+      .number()
+      .min(0, 'Minimum payout amount cannot be negative')
+      .optional(),
   }),
 });
 

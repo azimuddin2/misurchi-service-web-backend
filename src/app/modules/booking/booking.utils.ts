@@ -58,6 +58,33 @@ export const resolveTimeZone = (timeZone?: string | null) => {
   );
 };
 
+// The vendor's timezone in a form browsers also understand, for the UI to
+// work out "today" and past slots on the vendor's clock, as the API does.
+// Stored values are mostly fixed offsets ("UTC+6"), which Intl rejects, so
+// whole-hour offsets become IANA "Etc/GMT" zones (sign inverted by IANA:
+// UTC+6 is "Etc/GMT-6"). utcOffsetMinutes is the current offset either way.
+export const getVendorTimeZoneInfo = (
+  timeZone?: string | null,
+  now: DateTime = DateTime.now(),
+) => {
+  const resolved = resolveTimeZone(timeZone);
+  const vendorNow = now.setZone(resolved);
+  const offset = vendorNow.offset;
+
+  let ianaTimeZone = vendorNow.zone.type === 'iana' ? resolved : undefined;
+  if (!ianaTimeZone && offset % 60 === 0 && Math.abs(offset) <= 14 * 60) {
+    const hours = -offset / 60;
+    ianaTimeZone =
+      hours === 0 ? 'Etc/UTC' : `Etc/GMT${hours > 0 ? '+' : ''}${hours}`;
+  }
+
+  return {
+    timeZone: ianaTimeZone ?? resolved,
+    utcOffsetMinutes: offset,
+    stored: timeZone ?? null,
+  };
+};
+
 // Is this slot still ahead of "now" on the vendor's own clock?
 export const getSlotTimeStatus = (
   calendarDate: string,
