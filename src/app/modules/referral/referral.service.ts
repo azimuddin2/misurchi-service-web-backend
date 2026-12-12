@@ -5,6 +5,7 @@ import { sendEmail } from '../../utils/sendEmail';
 import config from '../../config';
 import QueryBuilder from '../../builder/QueryBuilder';
 import { ReferralSettings } from '../referralSettings/referralSettings.model';
+import { DEFAULT_MIN_PAYOUT_AMOUNT } from '../referralSettings/referralSettings.constant';
 
 // Bring referral link
 const getReferralLink = async (vendorId: Types.ObjectId) => {
@@ -124,6 +125,9 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
 
   const pointsPerReferral = referralSettings.pointsPerReferral;
   const pointValue = referralSettings.pointValue;
+  // Same number createPayoutRequest enforces, so the UI never needs its own
+  const minPayoutAmount =
+    referralSettings.minPayoutAmount ?? DEFAULT_MIN_PAYOUT_AMOUNT;
 
   let dateFilter: Record<string, unknown> = {};
 
@@ -176,6 +180,17 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
     .reduce((sum, referral) => sum + (referral.rewardValue ?? 0), 0)
     .toFixed(2);
 
+  // Points not yet paid out: the points behind worthEquivalent
+  const availablePoints = completedReferrals
+    .filter((referral) => !referral.paidOut)
+    .reduce((sum, referral) => sum + (referral.pointsAwarded ?? 0), 0);
+
+  // Signed up with the link but no first payment yet, so no points yet
+  const pendingReferrals = await Referral.countDocuments({
+    referrerId: vendorId,
+    status: 'pending',
+  });
+
   const transactions = allReferrals.map((referral, index) => ({
     transactionId: `#PAY-${String(index + 1).padStart(4, '0')}`,
     points: referral.status === 'completed' ? referral.pointsAwarded : 0,
@@ -192,8 +207,13 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
     pointsPerReferral,
     pointValue,
     totalPoints,
+    availablePoints,
+    completedReferrals: completedReferrals.length,
+    pendingReferrals,
     worthEquivalent: `$${worthEquivalent}`,
-    payoutNotice: 'Request Payout Only After Earning $200.00',
+    minPayoutAmount,
+    canRequestPayout: Number(worthEquivalent) >= minPayoutAmount,
+    payoutNotice: `Request Payout Only After Earning $${minPayoutAmount.toFixed(2)}`,
     businessNames: completedReferrals
       .map((referral) => referral.businessName)
       .join(', '),
@@ -201,8 +221,21 @@ const getReferralStats = async (vendorId: Types.ObjectId, month?: string) => {
   };
 };
 
-// Award referral points
+// Award referral points. Called after a payment is committed; it never
+// throws, because a referral problem must not fail (or refund) a payment.
 const awardReferralPoint = async (referredUserId: Types.ObjectId) => {
+  try {
+    await completeReferral(referredUserId);
+  } catch (error: any) {
+    console.error(
+      '❌ [awardReferralPoint] Failed for user:',
+      referredUserId,
+      error?.message ?? error,
+    );
+  }
+};
+
+const completeReferral = async (referredUserId: Types.ObjectId) => {
   // Get referral settings from Admin Panel
   const referralSettings = await ReferralSettings.findOne();
 
@@ -365,7 +398,10 @@ const getVendorReferralDetailFromDB = async (
   const referrals = await queryBuilder.modelQuery;
 
   const result = referrals.map((referral, index) => {
-    const pointsAwarded = referral.pointsAwarded ?? 0;
+    // pointsAwarded defaults to 1 on the record, so a pending referral would
+    // read "1 point" next to a $0.00 reward; it has earned nothing yet.
+    const pointsAwarded =
+      referral.status === 'completed' ? (referral.pointsAwarded ?? 0) : 0;
 
     // Use the reward snapshot taken at completion time instead of
     // recalculating against the admin panel's current pointValue, so a

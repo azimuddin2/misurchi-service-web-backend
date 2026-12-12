@@ -196,11 +196,8 @@ const requestOrderIntoDB = async (
 
       console.log(imgsArray);
 
-      try {
-        payload.images = await uploadManyToS3(imgsArray);
-      } catch (error) {
-        throw new AppError(500, 'Image upload failed');
-      }
+      // uploadManyToS3 throws an AppError that names the S3 failure
+      payload.images = await uploadManyToS3(imgsArray);
     }
   }
 

@@ -54,11 +54,8 @@ const createProductIntoDB = async (payload: TProduct, files: any) => {
         path: `images/product`,
       }));
 
-      try {
-        payload.images = await uploadManyToS3(imgsArray); // Await all uploads before proceeding
-      } catch (error) {
-        throw new AppError(500, 'Image upload failed');
-      }
+      // uploadManyToS3 throws an AppError that names the S3 failure
+      payload.images = await uploadManyToS3(imgsArray);
     }
   }
 
@@ -443,11 +440,8 @@ const updateProductIntoDB = async (
         path: `images/product`,
       }));
 
-      try {
-        payload.images = await uploadManyToS3(imgsArray); // Await all uploads before proceeding
-      } catch (error) {
-        throw new AppError(500, 'Image upload failed');
-      }
+      // uploadManyToS3 throws an AppError that names the S3 failure
+      payload.images = await uploadManyToS3(imgsArray);
     }
   }
 

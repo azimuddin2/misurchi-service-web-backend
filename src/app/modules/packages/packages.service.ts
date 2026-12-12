@@ -15,7 +15,11 @@ import { Vendor } from '../vendor/vendor.model';
 import { User } from '../user/user.model';
 import { TeamMember } from '../teamMember/teamMember.model';
 import { DateTime } from 'luxon';
-import { parseTimeToMinutes, resolveTimeZone } from '../booking/booking.utils';
+import {
+  getVendorTimeZoneInfo,
+  parseTimeToMinutes,
+  resolveTimeZone,
+} from '../booking/booking.utils';
 
 const createPackagesIntoDB = async (payload: TPackages, files: any) => {
   // Check vendor existence
@@ -58,11 +62,8 @@ const createPackagesIntoDB = async (payload: TPackages, files: any) => {
         path: `images/service`,
       }));
 
-      try {
-        payload.images = await uploadManyToS3(imgsArray);
-      } catch (error) {
-        throw new AppError(500, 'Image upload failed');
-      }
+      // uploadManyToS3 throws an AppError that names the S3 failure
+      payload.images = await uploadManyToS3(imgsArray);
     }
   }
 
@@ -359,7 +360,14 @@ const getPackagesByIdFromDB = async (id: string) => {
     throw new AppError(404, 'This service not found');
   }
 
-  return result;
+  // Booking and reschedule pages use this to show "today" and past slots on
+  // the vendor's clock, the same clock the booking API validates against
+  const vendor = result.vendor as unknown as { timeZone?: string } | null;
+
+  return {
+    ...result.toObject(),
+    vendorTimeZone: getVendorTimeZoneInfo(vendor?.timeZone),
+  };
 };
 
 const updatePackagesIntoDB = async (
